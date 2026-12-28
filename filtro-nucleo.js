@@ -1,8 +1,10 @@
 // ==UserScript==
-// @name         Filtro YouTube (TESTE interface — não é o oficial)
+// @name         Filtro YouTube
 // @namespace    http://tampermonkey.net
 // @version      1.4
-// @description  Arquivo de teste local das correções de interface (buracos/reagrupamento, zona secreta, botões atuais, Shorts). NÃO está no GitHub. Desative o filtro original enquanto testa, para não rodarem dois juntos. A lógica e as listas do filtro não foram mexidas.
+// @description  Filtro de conteúdo do YouTube: grade limpa, cota por canal, limite de Shorts, pulo de anúncio.
+// @updateURL    https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
+// @downloadURL  https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @grant        GM_getValue
