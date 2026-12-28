@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Filtro YouTube
 // @namespace    http://tampermonkey.net
-// @version      1.4
+// @version      1.5
 // @description  Filtro de conteúdo do YouTube: grade limpa, cota por canal, limite de Shorts, pulo de anúncio.
 // @updateURL    https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
 // @downloadURL  https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
@@ -25,6 +25,7 @@
   }
   function safeHTML(html) { return ttPolicy ? ttPolicy.createHTML(html) : html; }
 
+  const VERSAO_FILTRO = "1.5";
   const STORAGE_KEY_TITLES = "blockedTitleKeywords";
   const STORAGE_KEY_CHANNELS = "blockedChannelNames";
   const STORAGE_KEY_HIDE_ONLY = "hideOnlyMode";
@@ -397,7 +398,7 @@
       const html = `
           <div id="yt-blocker-settings">
               <div id="yt-blocker-settings-content">
-                  <h2>Configurações do Filtro</h2>
+                  <h2>Configurações do Filtro <span style="font-size:12px;color:#aaa;font-weight:400;">v${VERSAO_FILTRO}</span></h2>
                   <div class="yt-blocker-section-title">Bloquear por palavras no título</div>
                   <div class="yt-blocker-section-desc">Uma linha por conjunto (ex: vlog diario). Bloqueia se TODAS as palavras da linha estiverem no título. Isso é além do filtro por pontuação, que já roda automaticamente.</div>
                   <textarea id="yt-blocker-titles" class="yt-blocker-textarea"></textarea>
