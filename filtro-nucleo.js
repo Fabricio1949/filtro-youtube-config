@@ -1,3 +1,20 @@
+// ==UserScript==
+// @name         Filtro YouTube
+// @namespace    filtro-heuristico-mae
+// @version      1.0
+// @description  Filtro pessoal contra conteúdo religioso de armadilha no YouTube: grade reagrupada, comentários ocultos, Shorts com limite de sessão e heurística por sinais combinados.
+// @match        *://www.youtube.com/*
+// @match        *://m.youtube.com/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addStyle
+// @grant        GM_xmlhttpRequest
+// @grant        GM_registerMenuCommand
+// @connect      raw.githubusercontent.com
+// @updateURL    https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
+// @downloadURL  https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
+// @run-at       document-idle
+// ==/UserScript==
 
 // Filtro YouTube — versão 1.0 (2026-12-28)
 (function () {
