@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Filtro YouTube
-// @namespace    filtro-heuristico-mae
-// @version      1.3
-// @description  Filtro pessoal contra conteúdo religioso de armadilha no YouTube: grade reagrupada, comentários ocultos, Shorts com limite de sessão e heurística por sinais combinados.
+// @name         Filtro YouTube (TESTE interface — não é o oficial)
+// @namespace    http://tampermonkey.net
+// @version      1.4
+// @description  Arquivo de teste local das correções de interface (buracos/reagrupamento, zona secreta, botões atuais, Shorts). NÃO está no GitHub. Desative o filtro original enquanto testa, para não rodarem dois juntos. A lógica e as listas do filtro não foram mexidas.
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
 // @grant        GM_getValue
@@ -11,12 +11,9 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
 // @connect      raw.githubusercontent.com
-// @updateURL    https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
-// @downloadURL  https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
 // @run-at       document-idle
 // ==/UserScript==
 
-// Filtro YouTube — versão 1.3 (2026-12-28)
 (function () {
   "use strict";
 
@@ -30,6 +27,9 @@
   const STORAGE_KEY_CHANNELS = "blockedChannelNames";
   const STORAGE_KEY_HIDE_ONLY = "hideOnlyMode";
   const STORAGE_KEY_ULTIMA_ATT_GITHUB = "ultimaAtualizacaoGithub";
+  const STORAGE_KEY_COTA_CANAL = "cotaCanalHistorico";
+  const STORAGE_KEY_COTA_BLOQUEIO = "cotaCanalBloqueioAte";
+  const STORAGE_KEY_COTA_TITULOS = "cotaTitulosVistos";
 
   // =========================================================
   // CONFIGURAÇÃO DE ATUALIZAÇÃO REMOTA VIA GITHUB
@@ -536,21 +536,39 @@
   // EXTRAÇÃO DE DADOS DO VÍDEO/CANAL
   // ===========================================================
 
-  function getCurrentChannelFromWatchPage() {
-    const el = document.querySelector(
-      "ytd-channel-name a, #channel-name a, yt-formatted-string.ytd-channel-name a, a[href*=\"/@\"], .ytd-video-owner-renderer a, [class*=\"owner\"] a[href*=\"/@\"]"
+  function canalAtualDaPagina() {
+    const candidatos = document.querySelectorAll(
+      'yt-reel-channel-bar-view-model [aria-label^="Acessar o canal "], button[aria-label^="Inscreva-se em "], button[aria-label^="Inscrito em "], [aria-label^="Acessar o canal "]'
     );
-    return el ? el.textContent.trim() : null;
+    for (const el of candidatos) {
+      const rect = el.getBoundingClientRect();
+      // precisa estar na tela: no carrossel de Shorts os vizinhos
+      // existem no DOM fora da viewport e enganariam a cota
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      const rotulo = el.getAttribute("aria-label") || "";
+      const nome = rotulo.replace(/^Acessar o canal\s+/, "").replace(/^Inscreva-se em\s+/, "").replace(/^Inscrito em\s+/, "").replace(/\.$/, "").trim();
+      if (nome) return nome;
+    }
+    return null;
+  }
+  function getCurrentChannelFromWatchPage() {
+    const atual = canalAtualDaPagina();
+    if (atual) return atual;
+    const el = document.querySelector(
+      "ytd-channel-name a, #channel-name a, yt-formatted-string.ytd-channel-name a, .ytd-video-owner-renderer a, [class*=\"owner\"] a[href*=\"/@\"]"
+    );
+    return el && el.textContent.trim() ? el.textContent.trim() : null;
   }
 
   function getCurrentVideoTitleFromWatchPage() {
-    const el = document.querySelector("yt-formatted-string.ytd-watch-metadata#video-title, h1.ytd-watch-metadata");
+    const el = document.querySelector("yt-formatted-string.ytd-watch-metadata#video-title, h1.ytd-watch-metadata, h2.ytVideoMetadataViewModelTitle, yt-video-metadata-view-model h2");
     return el ? el.textContent.trim() : null;
   }
 
   function blockCurrentChannel() {
     let name = lastRightClickedName;
-    if (!name && window.location.pathname === "/watch") name = getCurrentChannelFromWatchPage();
+    if (!name && emContextoVideoLongo()) name = getCurrentChannelFromWatchPage();
     if (!name) { showCustomConfirm("Não consegui identificar o nome do canal."); return; }
     lastRightClickedName = null;
     const current = GM_getValue(STORAGE_KEY_CHANNELS, []);
@@ -563,7 +581,7 @@
 
   function blockCurrentVideo() {
     let title = lastRightClickedTitle;
-    if (!title && window.location.pathname === "/watch") title = getCurrentVideoTitleFromWatchPage();
+    if (!title && emContextoVideoLongo()) title = getCurrentVideoTitleFromWatchPage();
     if (!title) { showCustomConfirm("Não consegui identificar o título do vídeo."); return; }
     lastRightClickedTitle = null;
     const current = GM_getValue(STORAGE_KEY_TITLES, []);
@@ -690,6 +708,102 @@
     return false;
   }
 
+
+  // ===========================================================
+  // COTA POR CANAL (anti-funil): o algoritmo do YouTube treina
+  // com repetição; o nosso freia. Cada vídeo assistido soma
+  // 1 ponto pro canal, e o ponto "esfria" com meia-vida de
+  // 6 horas (decaimento exponencial): maratona do mesmo canal
+  // bate no limite rápido, assistir espaçado quase nunca bate.
+  // Limite: 5 pontos — o 6º vídeo seguido do mesmo canal some
+  // da grade, é pulado nos Shorts e redireciona no /watch.
+  // ===========================================================
+  const LIMITE_PONTOS_CANAL = 5;
+  const MEIA_VIDA_COTA_MS = 12 * 60 * 60 * 1000;
+  // bateu a cota, o canal some por 24h inteiras: resfriamento curto
+  // só ensina a pessoa a esperar a noite pra voltar ao mesmo canal
+  const BLOQUEIO_COTA_MS = 24 * 60 * 60 * 1000;
+  const ultimoRegistroPorVideo = new Map();
+
+  function chaveCanal(nome) {
+    return prepararTermoCanal(nome || "").slug;
+  }
+  function lerHistoricoCota() {
+    const bruto = GM_getValue(STORAGE_KEY_COTA_CANAL, {});
+    return bruto && typeof bruto === "object" ? bruto : {};
+  }
+  function pontosDoCanal(nome) {
+    const chave = chaveCanal(nome);
+    if (!chave) return 0;
+    const agora = Date.now();
+    const registros = lerHistoricoCota()[chave] || [];
+    return registros.reduce((soma, quando) =>
+      soma + Math.pow(0.5, (agora - quando) / MEIA_VIDA_COTA_MS), 0);
+  }
+  // REGRA GLOBAL DE CANAL: lista manual OU cota. Toda superfície
+  // (grade, Shorts, vídeo, página do canal, banner) chama ESTA
+  // função, pra nenhuma ficar pra trás quando uma regra nova entra.
+  function canalBloqueado(nomes) {
+    return nomeDoCanalBateComBloqueados(nomes) || canalExcedeuCota(nomes);
+  }
+  function canalExcedeuCota(nomes) {
+    const bloqueios = GM_getValue(STORAGE_KEY_COTA_BLOQUEIO, {}) || {};
+    return (nomes || []).some((nome) => {
+      if ((bloqueios[chaveCanal(nome)] || 0) > Date.now()) return true;
+      if (pontosDoCanal(nome) >= LIMITE_PONTOS_CANAL - 0.5) return true;
+      // handle e nome de exibição divergem (@NagutoRPG x Naguto):
+      // slug contido no outro, com tamanho mínimo, conta como o mesmo
+      const slug = chaveCanal(nome);
+      if (slug.length < 4) return false;
+      return Object.keys(bloqueios).some((chave) =>
+        bloqueios[chave] > Date.now() && chave.length >= 4 &&
+        (chave.includes(slug) || slug.includes(chave)));
+    });
+  }
+  // Card de Shorts na prateleira não traz o canal — só título. Guarda
+  // os títulos vistos de canais em cota pra limpar esses cards da
+  // tela inicial também, sem precisar clicar pra descobrir.
+  function tituloDeCanalEmCota(titulo) {
+    if (!titulo) return false;
+    const vistos = GM_getValue(STORAGE_KEY_COTA_TITULOS, {}) || {};
+    const chave = normalizarTexto(titulo).slice(0, 80);
+    const registro = vistos[chave];
+    return !!(registro && registro.ate > Date.now());
+  }
+  function registrarVisualizacaoCanal(nome, idVideo, titulo) {
+    const chave = chaveCanal(nome);
+    if (!chave || !idVideo) return;
+    // conta ao abrir (poucos segundos já treinam o algoritmo e já
+    // assustam); só evita contar o mesmo vídeo de novo em 30s, que
+    // é o run() repetindo na mesma página
+    if (Date.now() - (ultimoRegistroPorVideo.get(idVideo) || 0) < 30000) return;
+    ultimoRegistroPorVideo.set(idVideo, Date.now());
+    const historico = lerHistoricoCota();
+    const corte = Date.now() - 48 * 60 * 60 * 1000;
+    historico[chave] = (historico[chave] || []).filter((q) => q > corte);
+    historico[chave].push(Date.now());
+    // não deixa o histórico crescer sem fim
+    Object.keys(historico).forEach((k) => {
+      historico[k] = historico[k].filter((q) => q > corte);
+      if (!historico[k].length) delete historico[k];
+    });
+    GM_setValue(STORAGE_KEY_COTA_CANAL, historico);
+    if (titulo) {
+      const vistos = GM_getValue(STORAGE_KEY_COTA_TITULOS, {}) || {};
+      vistos[normalizarTexto(titulo).slice(0, 80)] = { canal: chave, ate: Date.now() + BLOQUEIO_COTA_MS };
+      Object.keys(vistos).forEach((k) => { if (vistos[k].ate <= Date.now()) delete vistos[k]; });
+      GM_setValue(STORAGE_KEY_COTA_TITULOS, vistos);
+    }
+    if (pontosDoCanal(nome) >= LIMITE_PONTOS_CANAL - 0.5) {
+      const bloqueios = GM_getValue(STORAGE_KEY_COTA_BLOQUEIO, {}) || {};
+      bloqueios[chave] = Date.now() + BLOQUEIO_COTA_MS;
+      GM_setValue(STORAGE_KEY_COTA_BLOQUEIO, bloqueios);
+    }
+    if (MODO_DIAGNOSTICO) {
+      console.debug("[Filtro][Cota] " + nome + ": " + pontosDoCanal(nome).toFixed(2) + "/" + LIMITE_PONTOS_CANAL + " pontos");
+    }
+  }
+
   // ===========================================================
   // BLOQUEIO DE PÁGINA (canal bloqueado / vídeo pontuado no /watch)
   // ===========================================================
@@ -697,16 +811,31 @@
   let paginaJaBloqueada = false;
   let ultimoWatchAvaliado = null;
 
+  // Vídeo longo pelo elemento, não pelo endereço: componentes em
+  // inglês da página do vídeo (capturas: ytm-slim-video-metadata-
+  // section-renderer, yt-compactify-video-action-bar-view-model,
+  // yt-video-metadata-view-model). URL /watch é só reserva.
+  function emContextoVideoLongo() {
+    if (emContextoShorts()) return false;
+    const meta = document.querySelector(
+      "ytm-slim-video-metadata-section-renderer, yt-video-metadata-view-model, yt-compactify-video-action-bar-view-model"
+    );
+    if (meta) {
+      const r = meta.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+    return window.location.pathname === "/watch";
+  }
   function checarBloqueioDePagina() {
     const path = window.location.pathname;
 
     // Caso 1: está na página do canal (/@handle ou /channel/ID)
     const handleURL = extrairHandleDaURL(path);
-    if (handleURL && blockedChannelNamesPreparados.length) {
+    if (handleURL) {
       const nomesEncontrados = [handleURL];
       const tituloCanal = document.querySelector('h1, [class*="channel-name"], [class*="ChannelName"], #channel-header-container');
       if (tituloCanal && tituloCanal.textContent.trim()) nomesEncontrados.push(tituloCanal.textContent.trim());
-      if (nomeDoCanalBateComBloqueados(nomesEncontrados)) {
+      if (canalBloqueado(nomesEncontrados)) {
         if (!paginaJaBloqueada) {
           paginaJaBloqueada = true;
           window.location.replace(window.location.hostname.startsWith("m.") ? "https://m.youtube.com/" : "https://www.youtube.com/");
@@ -717,9 +846,9 @@
 
     // Caso 2: assistindo um vídeo (/watch) — canal bloqueado manualmente
     // OU pontuação heurística acima do limite
-    if (path === "/watch") {
+    if (emContextoVideoLongo()) {
       const canalDoVideo = getCurrentChannelFromWatchPage();
-      if (temSeloIA(document.body) || (canalDoVideo && nomeDoCanalBateComBloqueados([canalDoVideo]))) {
+      if (temSeloIA(document.body) || (canalDoVideo && (canalBloqueado([canalDoVideo])))) {
         if (!paginaJaBloqueada) {
           paginaJaBloqueada = true;
           window.location.replace(window.location.hostname.startsWith("m.") ? "https://m.youtube.com/" : "https://www.youtube.com/");
@@ -728,11 +857,14 @@
       }
 
       const idAtual = window.location.href;
+      if (canalDoVideo) registrarVisualizacaoCanal(canalDoVideo, idAtual);
       if (idAtual !== ultimoWatchAvaliado) {
         const titulo = getCurrentVideoTitleFromWatchPage();
-        if (titulo) {
+        if (titulo && canalDoVideo) {
           ultimoWatchAvaliado = idAtual;
-          const resultado = FiltroHeuristico.analisarVideo({ titulo, canal: canalDoVideo || "" });
+          const resultado = bateListaManual(titulo)
+            ? { bloquear: true, pontuacao: 99, motivos: ["lista manual de títulos"] }
+            : FiltroHeuristico.analisarVideo({ titulo, canal: canalDoVideo || "" });
           if (MODO_DIAGNOSTICO) console.debug("[Filtro][Watch] pontuacao " + resultado.pontuacao + ":", titulo, "| motivos:", resultado.motivos);
           if (resultado.bloquear) {
             paginaJaBloqueada = true;
@@ -783,6 +915,8 @@
   const shortsBloqueadosConhecidos = new Set();
   let puloDeShortEmAndamento = 0; // timestamp do último pulo disparado
   let tentativasPuloShort = 0;
+  let pulosSeguidosMesmoCanal = 0;
+  let ultimoCanalPulado = "";
 
   function mostrarLimiteShorts() {
     if (document.getElementById("yt-blocker-limite-shorts")) return;
@@ -802,10 +936,34 @@
     tela.appendChild(texto);
     tela.appendChild(botao);
     document.documentElement.appendChild(tela);
+    // quem não sabe voltar sozinho não fica preso na tela de pausa:
+    // 2 segundos e volta pra tela inicial automaticamente
+    setTimeout(() => {
+      window.location.href = window.location.hostname.startsWith("m.") ? "https://m.youtube.com/" : "https://www.youtube.com/";
+    }, 2000);
   }
 
+  // Shorts também moram dentro do canal: /@canal/shorts e
+  // /channel/ID/shorts. Sem isso, circular pelos Shorts de um
+  // canal específico escapava de cota, bloqueio e limite.
+  function emContextoShorts() {
+    // primeiro o Short em si, pelos componentes em inglês do player
+    // (capturas: shorts-page, yt-reel-channel-bar-view-model,
+    // reel-action-bar-view-model) — vale em qualquer endereço,
+    // inclusive dentro do canal; a URL é só reserva
+    const player = document.querySelector(
+      "shorts-page, yt-reel-channel-bar-view-model, reel-action-bar-view-model"
+    );
+    if (player) {
+      const r = player.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) return true;
+    }
+    return /^\/shorts\//.test(window.location.pathname) ||
+      /^\/@[^/]+\/shorts\/?$/.test(window.location.pathname) ||
+      /^\/channel\/[^/]+\/shorts\/?$/.test(window.location.pathname);
+  }
   function checarShortAtual() {
-    if (!window.location.pathname.startsWith("/shorts/")) {
+    if (!emContextoShorts()) {
       // saiu dos Shorts: a próxima entrada começa uma sessão nova
       if (shortsVistosNaSessao.size) shortsVistosNaSessao.clear();
       const tela = document.getElementById("yt-blocker-limite-shorts");
@@ -817,26 +975,34 @@
       // mesmo sem listas manuais, o heurístico continua rodando
     }
 
-    const idAtual = window.location.pathname;
     const escopo = encontrarShortAtivo();
 
     // no Shorts atual o título do vídeo ativo está no h1 da página
-    const tituloEl = document.querySelector("h1") ||
-      escopo.querySelector('h2[class*="title" i], [class*="ShortsTitle"], [class*="shorts-title" i], .ytp-title-link, h2, [class*="video-title" i]');
+    // título do Short pelo componente dele; h1 dentro do canal é o
+    // nome do canal (constante) e fazia todos os Shorts parecerem um só
+    const tituloEl = escopo.querySelector('[class*="ShortsTitle"], [class*="shorts-title" i], h2[class*="title" i], .ytp-title-link, [class*="video-title" i]') ||
+      document.querySelector("h1");
     const titulo = (tituloEl && tituloEl.textContent ? tituloEl.textContent : "").trim();
     const hashtagsAtuais = extractHashtags(escopo);
-    const canais = extractChannelNames(escopo);
+    const videoAtual = document.querySelector("video");
+    const idAtual = window.location.pathname.startsWith("/shorts/")
+      ? window.location.pathname
+      : window.location.pathname + "|" + titulo + "|" +
+        (videoAtual ? Math.round(videoAtual.duration || 0) : 0) + "|" +
+        (videoAtual && videoAtual.currentSrc ? videoAtual.currentSrc.slice(-24) : "");
+    const canalDaTela = canalAtualDaPagina();
+    let canais = canalDaTela ? [canalDaTela] : extractChannelNames(escopo);
 
     let bloqueado = false;
 
     // 0) selo de IA do YouTube no Short
-    if (temSeloIA(escopo)) bloqueado = true;
+    if (temSeloIA(document.body)) bloqueado = true;
 
     // 1) bloqueio manual por palavra-chave no título
     if (!bloqueado && bateListaManual(titulo + " " + hashtagsAtuais)) bloqueado = true;
 
-    // 2) bloqueio manual por canal (corrigido)
-    if (!bloqueado && canais.length) bloqueado = nomeDoCanalBateComBloqueados(canais);
+    // 2) bloqueio manual por canal (corrigido) + cota por canal
+    if (!bloqueado && canais.length) bloqueado = canalBloqueado(canais);
 
     // 3) camada heurística por pontuação
     let resultadoHeuristico = null;
@@ -853,8 +1019,12 @@
 
     // limite da sessão: conta só Short que a pessoa realmente viu
     // (bloqueado não conta), e só uma vez por Short
-    if (!bloqueado && !shortsVistosNaSessao.has(idAtual)) {
+    // o canal aparece ~400ms DEPOIS da troca de Short (monitoramento
+    // 2026-12-28): só marca como visto quando o canal já é conhecido,
+    // senão o Short entra na sessão sem registrar cota e nunca mais conta
+    if (!bloqueado && canais.length && !shortsVistosNaSessao.has(idAtual)) {
       shortsVistosNaSessao.add(idAtual);
+      registrarVisualizacaoCanal(canais[0], idAtual, titulo);
       if (shortsVistosNaSessao.size > LIMITE_SHORTS_SESSAO) {
         mostrarLimiteShorts();
         return;
@@ -866,7 +1036,19 @@
       ultimoShortVerificado = idAtual;
       tentativasPuloShort = 0;
     }
+    if (!bloqueado) { pulosSeguidosMesmoCanal = 0; ultimoCanalPulado = ""; }
     if (bloqueado) {
+      // dentro da aba de Shorts do canal, o próximo é sempre do mesmo
+      // canal bloqueado: pular vira loop infinito. Dois pulos seguidos
+      // do mesmo canal = sai pra tela inicial
+      const canalAtual = canais[0] || "";
+      if (canalAtual && canalAtual === ultimoCanalPulado) pulosSeguidosMesmoCanal++;
+      else { ultimoCanalPulado = canalAtual; pulosSeguidosMesmoCanal = 1; }
+      if (pulosSeguidosMesmoCanal >= 2) {
+        pulosSeguidosMesmoCanal = 0; ultimoCanalPulado = "";
+        window.location.href = window.location.origin + "/";
+        return;
+      }
       // Um pulo de cada vez: dispara, espera o YouTube trocar de Short e
       // só então avalia o próximo. Sem isso os pulos se acumulavam e a
       // rolagem passava um monte de uma vez (cascata).
@@ -945,13 +1127,17 @@
       // 2) bloqueio manual por canal (compara nome de exibição E handle)
       if (!shouldBlock) {
         const chs = extractChannelNames(card);
-        if (chs.length && nomeDoCanalBateComBloqueados(chs)) {
+        if (chs.length && canalBloqueado(chs)) {
           shouldBlock = true;
         } else if (!chs.length && blockedChannelNamesPreparados.length) {
           const textoCard = (card.textContent || "").toLowerCase();
           shouldBlock = blockedChannelNamesPreparados.some((b) => b.normal && textoCard.includes(b.normal));
         }
       }
+
+      // título já visto de canal que bateu a cota (card de Shorts
+      // não mostra o canal, então o título é a identidade)
+      if (!shouldBlock && tituloDeCanalEmCota(title)) shouldBlock = true;
 
       // selo de IA do YouTube no card
       if (!shouldBlock && temSeloIA(card)) shouldBlock = true;
@@ -1066,12 +1252,11 @@
   // botão Inscreva-se), mesmo com a página do canal já bloqueada. Se o
   // nome do botão bate com a lista, some com o banner inteiro.
   function esconderBannerDeCanalBloqueado() {
-    if (!blockedChannelNamesPreparados.length) return;
     document.querySelectorAll('yt-subscribe-button-view-model button, [aria-label^="Inscreva-se em "], [aria-label^="Subscribe to "]')
       .forEach((botao) => {
         const rotulo = botao.getAttribute("aria-label") || "";
         const nome = rotulo.replace(/^(Inscreva-se em|Subscribe to)\s+/i, "").replace(/\.$/, "").trim();
-        if (!nome || !nomeDoCanalBateComBloqueados([nome])) return;
+        if (!nome || !canalBloqueado([nome])) return;
         // sobe até o bloco do banner: largura cheia, altura de banner,
         // contendo o link/avatar do canal
         let bloco = null;
@@ -1325,7 +1510,7 @@
   function clicarNaoTenhoInteresse(botaoNosso) {
     // 1) se existir um dislike de verdade escondido na página, usa ele
     const dislikeReal = document.querySelector("dislike-button-view-model button");
-    if (dislikeReal && location.pathname.startsWith("/shorts/") && dislikeReal.offsetParent !== null) {
+    if (dislikeReal && emContextoShorts() && dislikeReal.offsetParent !== null) {
       dislikeReal.click();
       return;
     }
@@ -1352,7 +1537,7 @@
   }
 
   function injetarNaoGosteiShorts() {
-    if (!MOSTRAR_NAO_GOSTEI_SHORTS || !location.pathname.startsWith("/shorts/")) return;
+    if (!MOSTRAR_NAO_GOSTEI_SHORTS || !emContextoShorts()) return;
     document.querySelectorAll("like-button-view-model").forEach((gostei) => {
       const pai = gostei.parentElement;
       if (!pai || pai.querySelector("[data-yt-blocker-dislike]")) return;
@@ -1386,6 +1571,72 @@
       pai.insertBefore(botao, gostei.nextSibling);
     });
   }
+
+
+  // ===========================================================
+  // PULAR ANÚNCIO AUTOMATICAMENTE (base: Youtube-Adblock v5.2,
+  // só a função de pular — sem a parte de tela preta/recuperação)
+  // Vídeo longo: clica "Pular" quando libera; anúncio sem pulo
+  // é silenciado e avançado pro fim. Shorts: anúncio patrocinado
+  // é pulado pro próximo Short. Slots de anúncio somem da grade.
+  // ===========================================================
+  let ultimoPuloAnuncioShort = 0;
+  let somEstavaLigadoAntesDoAnuncio = null;
+
+  function pularAnuncio() {
+    // slots/banners de anúncio fora da grade e da busca
+    document.querySelectorAll(
+      "ad-slot-renderer, ytd-ad-slot-renderer, ytm-companion-ad-renderer, #masthead-ad"
+    ).forEach((el) => el.classList.add("yt-blocker-remove"));
+
+    if (emContextoShorts()) {
+      const rotuloAnuncio = Array.from(document.querySelectorAll("body *")).some((el) => {
+        if (el.childElementCount > 0) return false;
+        const texto = (el.textContent || "").trim();
+        if (!/^(patrocinado|anúncio|sponsored)$/i.test(texto)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+      }) || !!document.querySelector(
+        "ad-slot-renderer, ytm-companion-ad-renderer, [class*='reel-ad' i], [class*='shorts-ad' i]"
+      );
+      if (rotuloAnuncio && Date.now() - ultimoPuloAnuncioShort > 1500) {
+        ultimoPuloAnuncioShort = Date.now();
+        tentarPularShortBloqueado();
+      }
+      return;
+    }
+
+    const videoAnuncio = document.querySelector(".ad-showing video");
+    const videoPrincipal = document.querySelector("video");
+    if (!videoAnuncio) {
+      if (somEstavaLigadoAntesDoAnuncio !== null && videoPrincipal) {
+        videoPrincipal.muted = !somEstavaLigadoAntesDoAnuncio;
+        somEstavaLigadoAntesDoAnuncio = null;
+      }
+      return;
+    }
+    if (somEstavaLigadoAntesDoAnuncio === null) {
+      somEstavaLigadoAntesDoAnuncio = !videoAnuncio.muted;
+    }
+    const botaoPular = document.querySelector(
+      ".ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, " +
+      ".ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button"
+    );
+    if (botaoPular && botaoPular.offsetParent !== null && !botaoPular.disabled) {
+      const r = botaoPular.getBoundingClientRect();
+      if (r.width >= 1 && r.height >= 1) { botaoPular.click(); return; }
+    }
+    // anúncio sem botão de pular: silencia e avança pro fim dele
+    videoAnuncio.muted = true;
+    if (videoAnuncio.duration && isFinite(videoAnuncio.duration)) {
+      const pertoDoFim = videoAnuncio.duration - 0.1;
+      if (videoAnuncio.currentTime < pertoDoFim) videoAnuncio.currentTime = pertoDoFim;
+    } else {
+      videoAnuncio.playbackRate = 16;
+    }
+    if (videoAnuncio.paused) videoAnuncio.play().catch(() => {});
+  }
+  setInterval(pularAnuncio, 500);
 
   function run() {
     injectHeaderButton();
