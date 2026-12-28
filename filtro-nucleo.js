@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Filtro YouTube
 // @namespace    filtro-heuristico-mae
-// @version      1.2
+// @version      1.3
 // @description  Filtro pessoal contra conteúdo religioso de armadilha no YouTube: grade reagrupada, comentários ocultos, Shorts com limite de sessão e heurística por sinais combinados.
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
@@ -16,7 +16,7 @@
 // @run-at       document-idle
 // ==/UserScript==
 
-// Filtro YouTube — versão 1.2 (2026-12-28)
+// Filtro YouTube — versão 1.3 (2026-12-28)
 (function () {
   "use strict";
 
@@ -677,6 +677,9 @@
   const PADRAO_SELO_IA = /conte[úu]do alterado|feito com ia|gerado por ia|criado com ia|como este conte[úu]do foi criado|intelig[êe]ncia artificial|altered content|ai[- ]generated|made with ai|created with ai|how this content was made/i;
   function temSeloIA(escopo) {
     if (!escopo || !escopo.querySelectorAll) return false;
+    // componente em inglês da seção de divulgação de IA (captura real:
+    // how-this-was-made-section-view-model / ytwHowThisWasMadeSectionViewModelHost)
+    if (escopo.querySelector('how-this-was-made-section-view-model, [class*="HowThisWasMade" i]')) return true;
     const candidatos = escopo.querySelectorAll(
       '[class*="badge" i], [class*="label" i], [class*="chip" i], [class*="disclosure" i], [aria-label*="inteligência artificial" i], [aria-label*="conteúdo alterado" i], [aria-label*="criado com ia" i], [aria-label*="altered content" i], [aria-label*="created with ai" i]'
     );
