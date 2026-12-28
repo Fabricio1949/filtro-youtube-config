@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Filtro YouTube
 // @namespace    filtro-heuristico-mae
-// @version      1.0
+// @version      1.1
 // @description  Filtro pessoal contra conteúdo religioso de armadilha no YouTube: grade reagrupada, comentários ocultos, Shorts com limite de sessão e heurística por sinais combinados.
 // @match        *://www.youtube.com/*
 // @match        *://m.youtube.com/*
@@ -16,7 +16,7 @@
 // @run-at       document-idle
 // ==/UserScript==
 
-// Filtro YouTube — versão 1.0 (2026-12-28)
+// Filtro YouTube — versão 1.1 (2026-12-28)
 (function () {
   "use strict";
 
@@ -670,6 +670,23 @@
     return FiltroHeuristico.analisarVideo({ titulo, canal: canais[0] || "", hashtags, descricao });
   }
 
+
+  // Selo de IA do YouTube ("Conteúdo alterado", "Feito com IA" etc.):
+  // só conta em elemento curto tipo selo/etiqueta, pra não bloquear
+  // vídeo que só menciona IA na descrição ou no título.
+  const PADRAO_SELO_IA = /conte[úu]do alterado|feito com ia|gerado por ia|criado com ia|intelig[êe]ncia artificial|altered content|ai[- ]generated|made with ai/i;
+  function temSeloIA(escopo) {
+    if (!escopo || !escopo.querySelectorAll) return false;
+    const candidatos = escopo.querySelectorAll(
+      '[class*="badge" i], [class*="label" i], [class*="chip" i], [class*="disclosure" i], [aria-label*="inteligência artificial" i], [aria-label*="conteúdo alterado" i], [aria-label*="altered content" i]'
+    );
+    for (const el of candidatos) {
+      const texto = ((el.getAttribute && el.getAttribute("aria-label")) || el.textContent || "").trim();
+      if (texto.length && texto.length < 120 && PADRAO_SELO_IA.test(texto)) return true;
+    }
+    return false;
+  }
+
   // ===========================================================
   // BLOQUEIO DE PÁGINA (canal bloqueado / vídeo pontuado no /watch)
   // ===========================================================
@@ -699,7 +716,7 @@
     // OU pontuação heurística acima do limite
     if (path === "/watch") {
       const canalDoVideo = getCurrentChannelFromWatchPage();
-      if (canalDoVideo && nomeDoCanalBateComBloqueados([canalDoVideo])) {
+      if (temSeloIA(document.body) || (canalDoVideo && nomeDoCanalBateComBloqueados([canalDoVideo]))) {
         if (!paginaJaBloqueada) {
           paginaJaBloqueada = true;
           window.location.replace(window.location.hostname.startsWith("m.") ? "https://m.youtube.com/" : "https://www.youtube.com/");
@@ -809,8 +826,11 @@
 
     let bloqueado = false;
 
+    // 0) selo de IA do YouTube no Short
+    if (temSeloIA(escopo)) bloqueado = true;
+
     // 1) bloqueio manual por palavra-chave no título
-    if (bateListaManual(titulo + " " + hashtagsAtuais)) bloqueado = true;
+    if (!bloqueado && bateListaManual(titulo + " " + hashtagsAtuais)) bloqueado = true;
 
     // 2) bloqueio manual por canal (corrigido)
     if (!bloqueado && canais.length) bloqueado = nomeDoCanalBateComBloqueados(canais);
@@ -929,6 +949,9 @@
           shouldBlock = blockedChannelNamesPreparados.some((b) => b.normal && textoCard.includes(b.normal));
         }
       }
+
+      // selo de IA do YouTube no card
+      if (!shouldBlock && temSeloIA(card)) shouldBlock = true;
 
       // 3) camada heurística por pontuação
       let resultadoHeuristico = null;
