@@ -1,3 +1,4 @@
+// Filtro YouTube — versão 1.0 (2026-12-28)
 (function () {
   // ===========================================================
   // ARMAZENAMENTO E GM_* (Webview Kiosk não tem Tampermonkey:

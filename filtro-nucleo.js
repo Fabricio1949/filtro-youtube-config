@@ -1,4 +1,5 @@
 
+// Filtro YouTube — versão 1.0 (2026-12-28)
 (function () {
   "use strict";
 
