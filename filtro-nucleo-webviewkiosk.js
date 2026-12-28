@@ -1,4 +1,4 @@
-// Filtro YouTube — versão 1.1 (2026-12-28)
+// Filtro YouTube — versão 1.2 (2026-12-28)
 (function () {
   // ===========================================================
   // ARMAZENAMENTO E GM_* (Webview Kiosk não tem Tampermonkey:
@@ -847,11 +847,11 @@
   // Selo de IA do YouTube ("Conteúdo alterado", "Feito com IA" etc.):
   // só conta em elemento curto tipo selo/etiqueta, pra não bloquear
   // vídeo que só menciona IA na descrição ou no título.
-  const PADRAO_SELO_IA = /conte[úu]do alterado|feito com ia|gerado por ia|criado com ia|intelig[êe]ncia artificial|altered content|ai[- ]generated|made with ai/i;
+  const PADRAO_SELO_IA = /conte[úu]do alterado|feito com ia|gerado por ia|criado com ia|como este conte[úu]do foi criado|intelig[êe]ncia artificial|altered content|ai[- ]generated|made with ai|created with ai|how this content was made/i;
   function temSeloIA(escopo) {
     if (!escopo || !escopo.querySelectorAll) return false;
     const candidatos = escopo.querySelectorAll(
-      '[class*="badge" i], [class*="label" i], [class*="chip" i], [class*="disclosure" i], [aria-label*="inteligência artificial" i], [aria-label*="conteúdo alterado" i], [aria-label*="altered content" i]'
+      '[class*="badge" i], [class*="label" i], [class*="chip" i], [class*="disclosure" i], [aria-label*="inteligência artificial" i], [aria-label*="conteúdo alterado" i], [aria-label*="criado com ia" i], [aria-label*="altered content" i], [aria-label*="created with ai" i]'
     );
     for (const el of candidatos) {
       const texto = ((el.getAttribute && el.getAttribute("aria-label")) || el.textContent || "").trim();
