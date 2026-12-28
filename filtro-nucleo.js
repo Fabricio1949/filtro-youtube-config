@@ -1,3 +1,20 @@
+// ==UserScript==
+// @name         Filtro YouTube
+// @namespace    http://tampermonkey.net
+// @version      1.0
+// @description  Filtro pessoal contra conteúdo religioso de armadilha no YouTube: grade reagrupada, comentários ocultos, Shorts com limite de sessão e heurística por sinais combinados.
+// @match        *://www.youtube.com/*
+// @match        *://m.youtube.com/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addStyle
+// @grant        GM_xmlhttpRequest
+// @grant        GM_registerMenuCommand
+// @connect      raw.githubusercontent.com
+// @updateURL    https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
+// @downloadURL  https://raw.githubusercontent.com/Fabricio1949/filtro-youtube-config/main/filtro-nucleo.js
+// @run-at       document-idle
+// ==/UserScript==
 
 (function () {
   "use strict";
@@ -215,6 +232,38 @@
       return pontos;
     }
 
+    // SINAIS COMBINADOS: o vídeo-armadilha não é uma palavra, é a
+    // combinação — termo religioso + direcionado à pessoa + promessa/
+    // alerta ou vida pessoal. Pronome sozinho NUNCA bloqueia; ele só
+    // conta como o sinal "direcionado a você" quando vem com o resto.
+    const SINAIS = {
+      religioso: ["deus", "jesus", "cristo", "senhor", "espirito santo", "igreja", "biblia", "profecia", "profeta", "profetisa", "pastor", "pastora", "revelacao", "revelou", "revelando", "oracao", "culto", "evangelho", "milagre", "bencao", "ungido", "ungida", "arrebatamento", "apocalipse", "demonio", "satanas", "diabo", "macumba", "feitico", "pombagira", "amarracao", "inveja", "olho gordo", "guerra espiritual", "batalha espiritual", "inimigo", "ore", "orando", "mensagem de deus", "palavra de deus", "recado do ceu", "confirmacao"],
+      direcionado: ["voce", "sua", "suas", "seu", "seus", "tua", "teu", "te", "ti", "pra voce", "para voce", "guerreira", "guerreiro", "filha", "filho de deus", "senhora"],
+      promessaAlerta: ["vai acontecer", "vai mudar", "vai receber", "vai ser", "prepara", "prepare", "prepare se", "alerta", "aviso", "cuidado", "perigo", "urgente", "nao ignore", "nao pule", "nao assista", "pare", "escute", "ouca", "preste atencao", "antes que seja tarde", "hoje", "agora", "nessa semana", "esse mes", "esse ano", "2026", "2027", "promessa", "vitoria", "conquista", "porta aberta", "portas abertas", "quebra de maldicao", "libertacao", "cura", "restauracao"],
+      vidaPessoal: ["sua vida", "tua vida", "sua casa", "tua casa", "seu lar", "sua familia", "seu marido", "sua esposa", "seu filho", "sua filha", "seus filhos", "seu casamento", "seu relacionamento", "seu caminho", "sua saude", "seu corpo", "seu nome", "seu coracao", "sua alma", "seu inimigo", "seus inimigos", "quem te inveja", "te vigiando", "te observando", "pensando em voce", "sozinha", "sozinho"]
+    };
+    function temSinal(texto, termos) {
+      return termos.some((termo) => contarOcorrencias(texto, termo) > 0);
+    }
+    function analisarSinaisCombinados(texto, motivos) {
+      const religioso = temSinal(texto, SINAIS.religioso);
+      const direcionado = temSinal(texto, SINAIS.direcionado);
+      const promessa = temSinal(texto, SINAIS.promessaAlerta);
+      const vida = temSinal(texto, SINAIS.vidaPessoal);
+      let pontos = 0;
+      if (religioso && direcionado && (promessa || vida)) {
+        pontos += 6;
+        motivos.push("sinais combinados: religioso + direcionado a voce + " + (promessa && vida ? "promessa/alerta e vida pessoal" : promessa ? "promessa/alerta" : "vida pessoal") + " (+6)");
+      } else if (religioso && (promessa || vida)) {
+        pontos += 3;
+        motivos.push("sinais combinados: religioso + promessa/vida pessoal, sem direcionamento (+3)");
+      } else if (direcionado && vida && promessa) {
+        pontos += 3;
+        motivos.push("sinais combinados: direcionado + vida pessoal + promessa, sem termo religioso (+3)");
+      }
+      return pontos;
+    }
+
     const CONFIG_PADRAO = { limiteSuspeito: 3, limiteProvavel: 5, limiteBloqueio: 6 };
 
     function analisarTexto(texto, opcoes) {
@@ -229,6 +278,7 @@
       pontuacao += analisarCombinacoes(normalizado, motivos);
       pontuacao += analisarGruposCombinados(normalizado, motivos);
       pontuacao += analisarOrdemTitulo(normalizado, motivos);
+      pontuacao += analisarSinaisCombinados(normalizado, motivos);
       pontuacao = Math.round(pontuacao * 100) / 100;
       let classificacao = "CONTEUDO_NORMAL";
       if (pontuacao >= config.limiteBloqueio) classificacao = "BLOQUEAR";
@@ -283,6 +333,7 @@
       #yt-blocker-settings-content {
           background: #282828; color: #fff; border-radius: 14px;
           padding: 24px; width: 90%; max-width: 620px;
+          max-height: 88vh; overflow-y: auto; box-sizing: border-box;
           box-shadow: 0 10px 30px rgba(0,0,0,0.6);
       }
       #yt-blocker-settings-content h2 { font-size: 20px; font-weight: 600; margin: 0 0 20px 0; }
@@ -294,7 +345,7 @@
           font-family: monospace; font-size: 14px; resize: vertical;
       }
       .yt-blocker-settings-buttons { display: flex; justify-content: flex-end; margin-top: 20px; gap: 12px; }
-      .yt-blocker-settings-btn { padding: 10px 22px; border: none; border-radius: 20px; cursor: pointer; font-weight: 600; font-size: 14px; }
+      .yt-blocker-settings-btn { padding: 14px 26px; min-height: 48px; border: none; border-radius: 20px; cursor: pointer; font-weight: 600; font-size: 14px; }
       .yt-blocker-btn-cancel { background: #3a3a3a; color: #fff; }
       .yt-blocker-btn-save { background: #3ea6ff; color: #000; }
       #${HEADER_BUTTON_ID} { display: none !important; }
@@ -303,7 +354,10 @@
           .yt-blocker-textarea { height: 110px; }
       }
       #yt-blocker-secret-zone {
-          position: fixed; top: 0; left: 0; width: 80px; height: 80px;
+          /* centro do topo: faixa vazia do cabeçalho, longe do Voltar/logo
+             (esquerda) e de Pesquisar/opções (direita) */
+          position: fixed; top: 0; left: 50%; transform: translateX(-50%);
+          width: 72px; height: 48px;
           z-index: 2147483647; background: transparent; touch-action: manipulation;
       }
       .yt-blocker-remove { display: none !important; }
@@ -359,6 +413,10 @@
       document.body.insertAdjacentHTML("beforeend", safeHTML(html));
       modal = document.getElementById("yt-blocker-settings");
       document.getElementById("yt-blocker-settings-cancel").onclick = () => (modal.style.display = "none");
+      modal.addEventListener("click", (e) => { if (e.target === modal) modal.style.display = "none"; });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && modal.style.display !== "none") modal.style.display = "none";
+      });
       document.getElementById("yt-blocker-settings-save").onclick = saveSettings;
     }
     const stored = GM_getValue(STORAGE_KEY_TITLES, []);
@@ -380,14 +438,33 @@
     blockContent(true);
   }
 
+  // Pronome/conectivo sozinho na lista manual NÃO bloqueia mais: ele é só
+  // o sinal "direcionado a você" da heurística. Bloquear por "se"/"te"
+  // derrubava setup, terabyte, sem, te apresenta…
+  const PRONOMES_SOZINHOS = new Set(["voce", "sua", "suas", "seu", "seus", "se", "tua", "teu", "te", "ti", "eu", "ele", "ela", "meu", "minha", "nos", "lhe"]);
+  function normalizarSimples(texto) {
+    return (texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
   function loadTitleKeywords() {
     const stored = GM_getValue(STORAGE_KEY_TITLES, []);
     processedKeywordSets = stored.map((entry) => {
       const clean = stripQuotes(entry);
       return entry.startsWith('"') && entry.endsWith('"')
-        ? [clean.toLowerCase()]
-        : clean.toLowerCase().split(" ").filter(Boolean);
-    });
+        ? [normalizarSimples(clean)]
+        : normalizarSimples(clean).split(" ").filter(Boolean);
+    }).filter((set) => !(set.length === 1 && PRONOMES_SOZINHOS.has(set[0])));
+  }
+  // casa palavra inteira no texto normalizado, não pedaço de outra palavra
+  function contemPalavra(textoNormalizado, palavra) {
+    const escapada = palavra.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("(?:^|[^a-z0-9])" + escapada + "(?:[^a-z0-9]|$)").test(textoNormalizado);
+  }
+  function bateListaManual(textoBruto) {
+    const texto = normalizarSimples(textoBruto);
+    if (!texto) return false;
+    const achado = processedKeywordSets.find((set) => set.length && set.every((k) => contemPalavra(texto, k)));
+    if (achado && MODO_DIAGNOSTICO) console.debug("[Filtro][Manual] termo:", achado.join(" "), "| texto:", texto);
+    return !!achado;
   }
 
   function loadChannelNames() {
@@ -403,6 +480,17 @@
   const TAPS_REQUIRED = 5;
   const TAP_WINDOW_MS = 2000;
   const DEBUG_MODE = true;
+  // Foco do filtro: YouTube menos poluído. Em vez de tentar limpar
+  // comentário ruim, some com os comentários de uma vez (vídeo e Shorts).
+  const BLOQUEAR_COMENTARIOS = true;
+  // Shorts não é infinito: depois desta quantidade numa sessão só, pausa
+  // e pede pra sair; sair dos Shorts e entrar de novo libera outra leva.
+  const LIMITE_SHORTS_SESSAO = 20;
+  // O YouTube tirou o "não gostei" dos Shorts e escondeu a opção no menu
+  // (⋮ > Não tenho interesse). Traz o botão de volta embaixo do Gostei:
+  // um toque e ele chama a opção do próprio YouTube, pra pessoa avisar
+  // que não quer mais daquele conteúdo sem caçar no menu.
+  const MOSTRAR_NAO_GOSTEI_SHORTS = true;
   let tapCount = 0;
   let tapTimer = null;
   let debugLabel = null;
@@ -411,7 +499,7 @@
     if (!DEBUG_MODE) return;
     if (!debugLabel) {
       debugLabel = document.createElement("div");
-      debugLabel.style.cssText = "position:fixed;top:65px;left:8px;z-index:9999999;background:rgba(255,0,0,0.85);color:#fff;font-size:16px;font-weight:bold;padding:6px 12px;border-radius:8px;pointer-events:none;font-family:sans-serif;";
+      debugLabel.style.cssText = "position:fixed;top:54px;left:50%;transform:translateX(-50%);z-index:9999999;background:rgba(0,0,0,0.8);color:#fff;font-size:13px;padding:5px 12px;border-radius:14px;pointer-events:none;font-family:sans-serif;";
       document.body.appendChild(debugLabel);
     }
     debugLabel.textContent = text;
@@ -440,7 +528,7 @@
     zone.id = SECRET_ZONE_ID;
     zone.addEventListener("touchend", function (e) { e.preventDefault(); registerSecretTap(); }, { passive: false });
     zone.addEventListener("click", registerSecretTap);
-    document.body.appendChild(zone);
+    (document.documentElement || document.body).appendChild(zone);
   }
 
   // ===========================================================
@@ -513,7 +601,10 @@
     );
     if (mobileTitle && mobileTitle.textContent.trim()) return mobileTitle.textContent.trim();
     const watchLink = container.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]');
-    if (watchLink && watchLink.textContent.trim()) return watchLink.textContent.trim();
+    if (watchLink && watchLink.textContent.trim() && !/^\d{1,2}(:\d{2}){1,2}$/.test(watchLink.textContent.trim())) return watchLink.textContent.trim();
+    // fonte atual do YouTube mobile: aria-label "título + canal + visualizações…"
+    const rotulo = container.querySelector('[aria-label*="visualizações"], [aria-label*="visualizacoes"]');
+    if (rotulo) return rotulo.getAttribute("aria-label").trim();
     return container.textContent ? container.textContent.trim().slice(0, 200) : "";
   }
 
@@ -546,6 +637,10 @@
     channelLinks.forEach((a) => {
       const text = a.textContent.trim();
       if (text) results.push(text);
+    });
+    container.querySelectorAll('[aria-label^="Acessar o canal "]').forEach((el) => {
+      const nome = el.getAttribute("aria-label").replace(/^Acessar o canal\s+/, "").trim();
+      if (nome) results.push(nome);
     });
     if (results.length === 0) {
       const nameEl = container.querySelector('[class*="channel-name"], [class*="ChannelName"], [class*="byline"], [class*="Byline"], .yt-core-attributed-string--link-inherit-color');
@@ -635,6 +730,8 @@
   // ===========================================================
 
   function tentarPularShortBloqueado() {
+    // corta som/imagem do short bloqueado na hora, mesmo que a troca demore
+    document.querySelectorAll("video").forEach((v) => { try { v.pause(); v.muted = true; } catch (e) {} });
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true }));
     const botaoProximo = document.querySelector(
       '[aria-label*="Next" i], [aria-label*="Próximo" i], [aria-label*="próxima" i], .navigation-button.next-button, #navigation-button-down, [class*="next-button"]'
@@ -661,9 +758,40 @@
   }
 
   let ultimoShortVerificado = null;
+  const shortsVistosNaSessao = new Set();
+  const shortsBloqueadosConhecidos = new Set();
+  let puloDeShortEmAndamento = 0; // timestamp do último pulo disparado
+  let tentativasPuloShort = 0;
+
+  function mostrarLimiteShorts() {
+    if (document.getElementById("yt-blocker-limite-shorts")) return;
+    document.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch (e) {} });
+    const tela = document.createElement("div");
+    tela.id = "yt-blocker-limite-shorts";
+    tela.style.cssText = "position:fixed;inset:0;z-index:9999998;background:rgba(0,0,0,0.92);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:sans-serif;text-align:center;padding:24px;";
+    const texto = document.createElement("div");
+    texto.textContent = "Você já viu " + LIMITE_SHORTS_SESSAO + " Shorts nesta sessão. Faça uma pausa — saia dos Shorts e volte depois se quiser continuar.";
+    texto.style.cssText = "font-size:18px;line-height:1.5;max-width:320px;";
+    const botao = document.createElement("button");
+    botao.textContent = "Voltar ao início";
+    botao.style.cssText = "font-size:16px;padding:12px 28px;border:none;border-radius:24px;background:#fff;color:#000;cursor:pointer;";
+    botao.addEventListener("click", () => {
+      window.location.href = window.location.hostname.startsWith("m.") ? "https://m.youtube.com/" : "https://www.youtube.com/";
+    });
+    tela.appendChild(texto);
+    tela.appendChild(botao);
+    document.documentElement.appendChild(tela);
+  }
 
   function checarShortAtual() {
-    if (!window.location.pathname.startsWith("/shorts/")) return;
+    if (!window.location.pathname.startsWith("/shorts/")) {
+      // saiu dos Shorts: a próxima entrada começa uma sessão nova
+      if (shortsVistosNaSessao.size) shortsVistosNaSessao.clear();
+      const tela = document.getElementById("yt-blocker-limite-shorts");
+      if (tela) tela.remove();
+      ultimoShortVerificado = null;
+      return;
+    }
     if (!processedKeywordSets.length && !blockedChannelNamesPreparados.length) {
       // mesmo sem listas manuais, o heurístico continua rodando
     }
@@ -671,7 +799,9 @@
     const idAtual = window.location.pathname;
     const escopo = encontrarShortAtivo();
 
-    const tituloEl = escopo.querySelector('h2[class*="title" i], [class*="ShortsTitle"], [class*="shorts-title" i], .ytp-title-link, h2, [class*="video-title" i]');
+    // no Shorts atual o título do vídeo ativo está no h1 da página
+    const tituloEl = document.querySelector("h1") ||
+      escopo.querySelector('h2[class*="title" i], [class*="ShortsTitle"], [class*="shorts-title" i], .ytp-title-link, h2, [class*="video-title" i]');
     const titulo = (tituloEl && tituloEl.textContent ? tituloEl.textContent : "").trim();
     const hashtagsAtuais = extractHashtags(escopo);
     const canais = extractChannelNames(escopo);
@@ -679,12 +809,7 @@
     let bloqueado = false;
 
     // 1) bloqueio manual por palavra-chave no título
-    const textoCompletoLower = (titulo + " " + hashtagsAtuais).trim().toLowerCase();
-    if (textoCompletoLower) {
-      for (const set of processedKeywordSets) {
-        if (set.every((k) => textoCompletoLower.includes(k))) { bloqueado = true; break; }
-      }
-    }
+    if (bateListaManual(titulo + " " + hashtagsAtuais)) bloqueado = true;
 
     // 2) bloqueio manual por canal (corrigido)
     if (!bloqueado && canais.length) bloqueado = nomeDoCanalBateComBloqueados(canais);
@@ -700,8 +825,32 @@
       console.debug("[Filtro][Short] pontuacao " + resultadoHeuristico.pontuacao + ":", titulo, "| canais:", canais, "| motivos:", resultadoHeuristico.motivos);
     }
 
+    if (bloqueado) shortsBloqueadosConhecidos.add(idAtual);
+
+    // limite da sessão: conta só Short que a pessoa realmente viu
+    // (bloqueado não conta), e só uma vez por Short
+    if (!bloqueado && !shortsVistosNaSessao.has(idAtual)) {
+      shortsVistosNaSessao.add(idAtual);
+      if (shortsVistosNaSessao.size > LIMITE_SHORTS_SESSAO) {
+        mostrarLimiteShorts();
+        return;
+      }
+    }
+    if (shortsVistosNaSessao.size > LIMITE_SHORTS_SESSAO) { mostrarLimiteShorts(); return; }
+
     if (bloqueado && idAtual !== ultimoShortVerificado) {
       ultimoShortVerificado = idAtual;
+      tentativasPuloShort = 0;
+    }
+    if (bloqueado) {
+      // Um pulo de cada vez: dispara, espera o YouTube trocar de Short e
+      // só então avalia o próximo. Sem isso os pulos se acumulavam e a
+      // rolagem passava um monte de uma vez (cascata).
+      const agora = Date.now();
+      if (agora - puloDeShortEmAndamento < 1500) return;
+      if (tentativasPuloShort >= 3) return;
+      tentativasPuloShort++;
+      puloDeShortEmAndamento = agora;
       tentarPularShortBloqueado();
     }
   }
@@ -710,30 +859,66 @@
   // BLOQUEIO DE CARDS NA LISTA/GRADE/BUSCA
   // ===========================================================
 
+  // A célula da grade nem sempre é o card: no YouTube atual o card vem
+  // dentro de um div que é a célula. Esconder só o card deixa a célula
+  // vazia ocupando o lugar (o buraco). Sobe até o ancestral que tem
+  // praticamente o mesmo tamanho do card e esconde ele.
+  function celulaDoCard(card) {
+    let celula = card;
+    const r0 = card.getBoundingClientRect();
+    if (!r0.width || !r0.height) return celula;
+    for (let nivel = 0; nivel < 4; nivel++) {
+      const pai = celula.parentElement;
+      if (!pai || pai === document.body || pai === document.documentElement) break;
+      const rp = pai.getBoundingClientRect();
+      const mesmoTamanho = Math.abs(rp.width - r0.width) <= 32 && Math.abs(rp.height - r0.height) <= 32;
+      if (!mesmoTamanho) break;
+      celula = pai;
+    }
+    return celula;
+  }
+
+  // assinatura do conteúdo que o nó mostra agora; se o YouTube reciclar o
+  // nó para outro vídeo, a assinatura muda e o card é reavaliado
+  const assinaturaDoCard = new WeakMap();
+  function assinaturaAtual(card, titulo) {
+    const link = card.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]');
+    return (link ? link.getAttribute("href") : "") + "|" + titulo;
+  }
+
   function blockContent(force = false) {
     if (force) {
       document.querySelectorAll(".yt-blocker-remove, .yt-blocker-invisible").forEach((el) => el.classList.remove("yt-blocker-remove", "yt-blocker-invisible"));
     }
 
-    const cards = document.querySelectorAll(CARD_SELECTOR);
+    // só a unidade de fora: pai e filho casando ao mesmo tempo contava
+    // dobrado e escondia pedaço dentro da célula
+    const cards = Array.from(document.querySelectorAll(CARD_SELECTOR))
+      .filter((card) => !(card.parentElement && card.parentElement.closest(CARD_SELECTOR)));
+    const celulasOcultas = [];
 
     cards.forEach((card) => {
-      if (card.classList.contains("yt-blocker-remove") || card.classList.contains("yt-blocker-invisible")) return;
-
       const title = findVideoTitle(card).toLowerCase();
+      const assinatura = assinaturaAtual(card, title);
+      const jaOculto = card.classList.contains("yt-blocker-remove") ||
+        card.classList.contains("yt-blocker-invisible") ||
+        (card.parentElement && card.parentElement.classList.contains("yt-blocker-remove"));
+      if (jaOculto && assinaturaDoCard.get(card) === assinatura) return;
+      if (jaOculto) {
+        // nó reciclado com outro vídeo: mostra de volta e reavalia
+        card.classList.remove("yt-blocker-remove", "yt-blocker-invisible");
+        if (card.parentElement) card.parentElement.classList.remove("yt-blocker-remove", "yt-blocker-invisible");
+      }
+      assinaturaDoCard.set(card, assinatura);
+
       const hashtags = extractHashtags(card).toLowerCase();
       const searchText = (title + " " + hashtags).trim();
       let shouldBlock = false;
 
       // 1) bloqueio manual por palavra-chave
-      if (searchText) {
-        for (const set of processedKeywordSets) {
-          if (set.length === 1 && set[0] === title) { shouldBlock = true; break; }
-          if (set.every((k) => searchText.includes(k))) { shouldBlock = true; break; }
-        }
-      }
+      if (searchText && bateListaManual(searchText)) { shouldBlock = true; if (MODO_DIAGNOSTICO) console.debug("[Filtro][Card] lista manual:", findVideoTitle(card)); }
 
-      // 2) bloqueio manual por canal (corrigido — compara nome de exibição E handle)
+      // 2) bloqueio manual por canal (compara nome de exibição E handle)
       if (!shouldBlock) {
         const chs = extractChannelNames(card);
         if (chs.length && nomeDoCanalBateComBloqueados(chs)) {
@@ -756,12 +941,185 @@
       }
 
       if (shouldBlock) {
-        if (location.pathname === "/") {
-          card.removeAttribute("is-in-first-column");
-          card.classList.remove("hide-grid-cell");
-        }
-        card.classList.add(hideOnlyMode ? "yt-blocker-invisible" : "yt-blocker-remove");
+        // esconde a célula inteira: a grade reagrupa e fecha o buraco
+        const celula = celulaDoCard(card);
+        celula.removeAttribute("is-in-first-column");
+        celula.classList.remove("hide-grid-cell");
+        celula.classList.add(hideOnlyMode ? "yt-blocker-invisible" : "yt-blocker-remove");
+        if (celula !== card) card.classList.add(hideOnlyMode ? "yt-blocker-invisible" : "yt-blocker-remove");
+        celulasOcultas.push(celula);
       }
+    });
+    reagrupar(celulasOcultas);
+    reagruparPrateleiraGrade();
+    esconderBannerDeCanalBloqueado();
+    document.querySelectorAll('like-button-view-model button[aria-pressed="true"]')
+      .forEach((botao) => reverterLikeSeAcendeu(botao));
+  }
+
+  // Prateleira de Shorts da busca/início é feita de FILEIRAS
+  // (grid-shelf-view-model > .ytGridShelfViewModelGridShelfRow >
+  // .ytGridShelfViewModelGridShelfItem): esconder um item deixa a fileira
+  // com um só e um vão do lado. Redistribui os visíveis enchendo as
+  // fileiras de cima e esconde as fileiras que sobrarem vazias.
+  function reagruparPrateleiraGrade() {
+    if (hideOnlyMode) return;
+    const prateleiras = Array.from(document.querySelectorAll("grid-shelf-view-model"));
+    const tratadas = new Set();
+    prateleiras.forEach((primeira) => {
+      if (tratadas.has(primeira)) return;
+      // grupo de prateleiras vizinhas: irmãs consecutivas, sem vídeo
+      // longo nem outro bloco entre elas
+      const grupo = [primeira];
+      let irma = primeira.nextElementSibling;
+      while (irma) {
+        if (irma.tagName.toLowerCase() === "grid-shelf-view-model") {
+          grupo.push(irma);
+        } else if (!irma.classList.contains("yt-blocker-remove") &&
+                   irma.getBoundingClientRect().height > 0) {
+          break; // bloco visível no meio (vídeo longo): não atravessa
+        }
+        // elemento invisível/bloqueado entre prateleiras não quebra o
+        // grupo: na tela elas estão coladas, então reagrupa através dele
+        irma = irma.nextElementSibling;
+      }
+      grupo.forEach((prat) => tratadas.add(prat));
+
+      // uma prateleira pode ter VÁRIAS fileiras (início e busca têm 2):
+      // pega todas, senão a segunda fileira fica de fora do reagrupamento
+      const fileiras = grupo.flatMap((prat) =>
+        Array.from(prat.querySelectorAll(".ytGridShelfViewModelGridShelfRow")));
+      if (!fileiras.length) return;
+      const itens = [];
+      let capacidade = 2;
+      fileiras.forEach((fileira) => {
+        const daFileira = Array.from(fileira.querySelectorAll(".ytGridShelfViewModelGridShelfItem"));
+        capacidade = Math.max(capacidade, daFileira.filter((item) =>
+          !item.classList.contains("yt-blocker-remove")).length);
+        daFileira.forEach((item) => itens.push(item));
+      });
+      const visiveis = itens.filter((item) => !item.classList.contains("yt-blocker-remove") &&
+        !item.querySelector(".yt-blocker-remove"));
+      const ocultos = itens.filter((item) => !visiveis.includes(item));
+      if (!visiveis.length) {
+        grupo.forEach((prat) => prat.classList.add("yt-blocker-remove"));
+        return;
+      }
+      if (ocultos.length) {
+        fileiras.forEach((fileira, i) => {
+          visiveis.slice(i * capacidade, (i + 1) * capacidade)
+            .forEach((item) => { try { fileira.appendChild(item); } catch (e) {} });
+        });
+        const ultima = fileiras[fileiras.length - 1];
+        ocultos.forEach((item) => { try { ultima.appendChild(item); } catch (e) {} });
+      }
+      // prateleira que sobrou vazia some; fileira com um item só
+      // (isolado, sem vizinho pra agrupar) centraliza o item
+      const itemVisivel = (item) => !item.classList.contains("yt-blocker-remove") &&
+        !item.querySelector(".yt-blocker-remove");
+      grupo.forEach((prat) => {
+        const visiveisNaPrat = Array.from(prat.querySelectorAll(".ytGridShelfViewModelGridShelfItem"))
+          .filter(itemVisivel);
+        prat.classList.toggle("yt-blocker-remove", visiveisNaPrat.length === 0);
+      });
+      fileiras.forEach((fileira) => {
+        const visiveisAqui = Array.from(fileira.querySelectorAll(".ytGridShelfViewModelGridShelfItem"))
+          .filter(itemVisivel);
+        const isolado = visiveisAqui.length === 1;
+        fileira.style.justifyContent = isolado ? "center" : "";
+        visiveisAqui.forEach((item) => {
+          item.style.marginLeft = isolado ? "auto" : "";
+          item.style.marginRight = isolado ? "auto" : "";
+        });
+      });
+    });
+  }
+
+  // Na busca, o canal bloqueado ainda aparece como banner no topo (com
+  // botão Inscreva-se), mesmo com a página do canal já bloqueada. Se o
+  // nome do botão bate com a lista, some com o banner inteiro.
+  function esconderBannerDeCanalBloqueado() {
+    if (!blockedChannelNamesPreparados.length) return;
+    document.querySelectorAll('yt-subscribe-button-view-model button, [aria-label^="Inscreva-se em "], [aria-label^="Subscribe to "]')
+      .forEach((botao) => {
+        const rotulo = botao.getAttribute("aria-label") || "";
+        const nome = rotulo.replace(/^(Inscreva-se em|Subscribe to)\s+/i, "").replace(/\.$/, "").trim();
+        if (!nome || !nomeDoCanalBateComBloqueados([nome])) return;
+        // sobe até o bloco do banner: largura cheia, altura de banner,
+        // contendo o link/avatar do canal
+        let bloco = null;
+        let no = botao.parentElement;
+        for (let nivel = 0; no && nivel < 14; nivel++) {
+          const r = no.getBoundingClientRect();
+          if (r.height > 420) break;
+          // bloco do banner: largura cheia, altura de banner, com avatar/
+          // link do canal e SEM card de vídeo dentro (não engole a busca)
+          if (r.width >= 300 && r.height > 0 &&
+              no.querySelector('a[href*="/@"], yt-avatar-shape, avatar-view-model') &&
+              !no.querySelector(CARD_SELECTOR)) {
+            bloco = no;
+          }
+          no = no.parentElement;
+        }
+        if (bloco) bloco.classList.add("yt-blocker-remove");
+      });
+  }
+
+  // Esconder nem sempre reagrupa: tem prateleira em que a célula oculta
+  // continua ocupando o lugar (grade com posição fixa, coluna com altura
+  // reservada) e sobra célula cortada/vazia do lado. Mover as ocultas pro
+  // fim faz os visíveis ocuparem os primeiros lugares; em prateleira de
+  // colunas (Shorts 2x2), redistribui os visíveis entre as colunas pra
+  // não sobrar uma coluna vazia ao lado de outra cheia.
+  function reagrupar(celulasOcultas) {
+    if (!celulasOcultas.length || hideOnlyMode) return;
+    const porPai = new Map();
+    celulasOcultas.forEach((celula) => {
+      // prateleira de grade tem reagrupamento próprio (por fileiras)
+      if (celula.closest && celula.closest("grid-shelf-view-model")) return;
+      const pai = celula.parentElement;
+      if (!pai) return;
+      if (!porPai.has(pai)) porPai.set(pai, []);
+      porPai.get(pai).push(celula);
+    });
+    // prateleiras em colunas: pais irmãos, cada um com cards dentro
+    const porAvo = new Map();
+    porPai.forEach((ocultas, pai) => {
+      const avo = pai.parentElement;
+      if (!avo) return;
+      if (!porAvo.has(avo)) porAvo.set(avo, new Set());
+      porAvo.get(avo).add(pai);
+    });
+    const paisTratados = new Set();
+    porAvo.forEach((pais, avo) => {
+      const colunas = Array.from(avo.children).filter((filho) =>
+        filho.querySelector && filho.querySelector(CARD_SELECTOR));
+      if (colunas.length < 2 || colunas.length > 4) return;
+      const unidades = [];
+      colunas.forEach((coluna) => {
+        Array.from(coluna.querySelectorAll(CARD_SELECTOR))
+          .filter((card) => !(card.parentElement && card.parentElement.closest(CARD_SELECTOR)))
+          .forEach((card) => {
+            const celula = celulaDoCard(card);
+            if (celula !== coluna && !celula.contains(coluna) && !unidades.includes(celula)) unidades.push(celula);
+          });
+      });
+      if (unidades.length < 3 || unidades.length > 12) return;
+      const visiveis = unidades.filter((u) => !u.classList.contains("yt-blocker-remove"));
+      const ocultas = unidades.filter((u) => u.classList.contains("yt-blocker-remove"));
+      if (!ocultas.length || !visiveis.length) return;
+      const porColuna = Math.ceil(visiveis.length / colunas.length);
+      colunas.forEach((coluna, i) => {
+        visiveis.slice(i * porColuna, (i + 1) * porColuna)
+          .forEach((u) => { try { coluna.appendChild(u); } catch (e) {} });
+        paisTratados.add(coluna);
+      });
+      ocultas.forEach((u) => { try { colunas[colunas.length - 1].appendChild(u); } catch (e) {} });
+    });
+    // resto: ocultas pro fim do próprio pai
+    porPai.forEach((ocultas, pai) => {
+      if (paisTratados.has(pai)) return;
+      ocultas.forEach((celula) => { try { pai.appendChild(celula); } catch (e) {} });
     });
   }
 
@@ -876,9 +1234,21 @@
     setInterval(() => atualizarDoGitHub(false), GITHUB_ATUALIZAR_A_CADA_MS);
   }
 
+  let revertendoLike = false;
   function bloquearBotoesInteracao(e) {
+    if (revertendoLike) return;
+    if (e.target.closest && e.target.closest("[data-yt-blocker-dislike]")) return;
     const alvo = e.target.closest(
-      '[aria-label*="Subscribe" i], [aria-label*="Inscrever" i], [aria-label*="Increver" i], button.subscribe-button, ytd-subscribe-button-renderer, ytm-subscribe-button-renderer, [class*="subscribe-button" i], [aria-label*="like this video" i], [aria-label*="Gostei" i], [aria-label*="gostei deste" i], #like-button, .like-button-renderer, [class*="like-button" i], [class*="dislike-button" i], [aria-label*="dislike" i], [aria-label*="não gostei" i], [aria-label*="nao gostei" i]'
+      // Identificadores em inglês primeiro (componente/classe não mudam com
+      // o idioma da conta); nome traduzido só como reserva, PT e EN.
+      // As classes ytSpecButtonShapeNext* são só estilo (Filled/Text/…),
+      // iguais em todos os botões — não identificam função.
+      // componentes atuais (captura v1.4, 2026-12-27): o botão mora dentro
+      // de yt-subscribe-button-view-model / like-button-view-model /
+      // dislike-button-view-model — inglês, independente do idioma da conta
+      'yt-subscribe-button-view-model, like-button-view-model, dislike-button-view-model, ' +
+      'ytd-subscribe-button-renderer, ytm-subscribe-button-renderer, [class*="subscribe-button" i], [data-action*="subscribe" i], #like-button, [class*="like-button" i], [class*="dislike-button" i], ' +
+      '[aria-label^="Inscreva-se" i], [aria-label^="Inscrever-se" i], [aria-label*="Subscribe" i], [aria-label*="Inscrever" i], [aria-label*="like this video" i], [aria-label*="Gostei" i], [aria-label*="dislike" i]'
     );
     if (alvo) {
       e.preventDefault();
@@ -889,13 +1259,133 @@
 
   document.addEventListener("click", bloquearBotoesInteracao, true);
   document.addEventListener("touchend", bloquearBotoesInteracao, true);
+  document.addEventListener("pointerdown", bloquearBotoesInteracao, true);
+  document.addEventListener("touchstart", bloquearBotoesInteracao, { capture: true, passive: false });
+
+  // Toque duplo no Short dá like sem passar pelo botão. Barrar o segundo
+  // toque quebrava o gesto (pausava, abria o menu de segurar, carregava):
+  // em vez disso, se o like acender por qualquer caminho, desliga de volta.
+  function reverterLikeSeAcendeu(botao) {
+    if (!botao || botao.getAttribute("aria-pressed") !== "true") return;
+    revertendoLike = true;
+    try { botao.click(); } catch (e) {}
+    setTimeout(() => { revertendoLike = false; }, 300);
+  }
+  new MutationObserver((mutacoes) => {
+    mutacoes.forEach((m) => {
+      if (m.target.closest && m.target.closest("like-button-view-model")) {
+        reverterLikeSeAcendeu(m.target.closest("button") || m.target);
+      }
+    });
+  }).observe(document.documentElement, {
+    subtree: true, attributes: true, attributeFilter: ["aria-pressed"]
+  });
+
   document.addEventListener("mousedown", captureRightClick, true);
+
+  function esconderComentarios() {
+    if (!BLOQUEAR_COMENTARIOS) return;
+    // carrossel de comentários da página do vídeo
+    document.querySelectorAll("yt-video-metadata-carousel-view-model").forEach((el) => {
+      if ((el.textContent || "").indexOf("Comentários") >= 0) el.classList.add("yt-blocker-remove");
+    });
+    // botão de comentários dos Shorts ("Ver N comentários")
+    document.querySelectorAll('[aria-label*="comentários" i], [aria-label*="comments" i]').forEach((el) => {
+      el.classList.add("yt-blocker-remove");
+    });
+  }
+
+  function clicarNaoTenhoInteresse(botaoNosso) {
+    // 1) se existir um dislike de verdade escondido na página, usa ele
+    const dislikeReal = document.querySelector("dislike-button-view-model button");
+    if (dislikeReal && location.pathname.startsWith("/shorts/") && dislikeReal.offsetParent !== null) {
+      dislikeReal.click();
+      return;
+    }
+    // 2) abre o menu ⋮ do Short e clica em "Não tenho interesse"/"Não gostei"
+    const escopo = botaoNosso.closest("ytm-reel-player-overlay-renderer") || document;
+    const menu = escopo.querySelector('[aria-label="Mais ações"], [aria-label="More actions"]') ||
+      document.querySelector('[aria-label="Mais ações"], [aria-label="More actions"]');
+    if (!menu) return;
+    menu.click();
+    let tentativas = 0;
+    const procurar = setInterval(() => {
+      tentativas++;
+      const item = Array.from(document.querySelectorAll("button, [role='menuitem'], [role='button']"))
+        .find((el) => /não tenho interesse|não gostei|not interested|dislike/i.test(el.textContent || "") &&
+          el.getBoundingClientRect().height > 0 && !el.hasAttribute("data-yt-blocker-dislike"));
+      if (item) {
+        clearInterval(procurar);
+        item.click();
+        botaoNosso.style.opacity = "0.45";
+      } else if (tentativas > 20) {
+        clearInterval(procurar); // menu abriu sem a opção: deixa aberto pra pessoa ver
+      }
+    }, 100);
+  }
+
+  function injetarNaoGosteiShorts() {
+    if (!MOSTRAR_NAO_GOSTEI_SHORTS || !location.pathname.startsWith("/shorts/")) return;
+    document.querySelectorAll("like-button-view-model").forEach((gostei) => {
+      const pai = gostei.parentElement;
+      if (!pai || pai.querySelector("[data-yt-blocker-dislike]")) return;
+      const botao = document.createElement("button");
+      botao.setAttribute("data-yt-blocker-dislike", "1");
+      botao.setAttribute("aria-label", "Não gostei — não recomendar este conteúdo");
+      botao.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:2px;" +
+        "background:transparent;border:none;color:#fff;cursor:pointer;padding:2px 0;" +
+        "font-family:sans-serif;font-size:12px;text-shadow:0 1px 3px rgba(0,0,0,0.8);";
+      // reaproveita o próprio ícone do Gostei, virado de cabeça pra baixo
+      const svgOriginal = gostei.querySelector("svg");
+      if (svgOriginal) {
+        const svg = svgOriginal.cloneNode(true);
+        svg.removeAttribute("class");
+        svg.style.cssText = "width:28px;height:28px;transform:rotate(180deg);fill:#fff;";
+        botao.appendChild(svg);
+      } else {
+        const icone = document.createElement("span");
+        icone.textContent = "👎";
+        icone.style.fontSize = "24px";
+        botao.appendChild(icone);
+      }
+      const rotulo = document.createElement("span");
+      rotulo.textContent = "Não gostei";
+      botao.appendChild(rotulo);
+      botao.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clicarNaoTenhoInteresse(botao);
+      }, true);
+      pai.insertBefore(botao, gostei.nextSibling);
+    });
+  }
 
   function run() {
     injectHeaderButton();
+    esconderComentarios();
+    injetarNaoGosteiShorts();
     checarBloqueioDePagina();
     checarShortAtual();
     blockContent();
   }
-  setInterval(run, 600);
+  run();
+  // reage quando o YouTube monta/troca conteúdo, em vez de esperar o
+  // próximo ciclo de 600ms com o card bloqueado piscando na tela
+  let runAgendado = null;
+  function agendarRun() {
+    if (runAgendado) return;
+    runAgendado = setTimeout(() => { runAgendado = null; run(); }, 60);
+  }
+  try {
+    new MutationObserver((mutacoes) => {
+      const relevante = mutacoes.some((m) =>
+        Array.from(m.addedNodes).some((n) => n.nodeType === 1 &&
+          n.id !== SECRET_ZONE_ID && n.id !== "yt-blocker-settings") ||
+        Array.from(m.removedNodes).some((n) => n.nodeType === 1 && n.id === SECRET_ZONE_ID));
+      if (relevante) agendarRun();
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) { /* sem observer, o intervalo abaixo segura */ }
+  document.addEventListener("yt-navigate-finish", agendarRun);
+  window.addEventListener("popstate", agendarRun);
+  setInterval(run, 1500); // reserva, bem mais leve que os 600ms de antes
 })();
